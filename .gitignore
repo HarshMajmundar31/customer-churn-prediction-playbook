@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Project specific artifacts
+customer_churn_dataset.csv
+churn_action_plan.csv
+*.png
+
+# IDEs
+.idea/
+.vscode/
