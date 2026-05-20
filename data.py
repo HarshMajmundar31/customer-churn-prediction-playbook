@@ -21,4 +21,9 @@ df['cancel_date'] = df.apply(
     axis=1
 )
 
-df.to_csv('customer_churn_dataset.csv', index=False)
+def generate_data():
+    df.to_csv('customer_churn_dataset.csv', index=False)
+    print("Data generated and saved to 'customer_churn_dataset.csv'")
+
+if __name__ == "__main__":
+    generate_data()
