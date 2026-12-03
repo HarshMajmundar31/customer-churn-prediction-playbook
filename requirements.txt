@@ -4,3 +4,7 @@ xgboost
 shap
 matplotlib
 scikit-learn
+streamlit
+plotly
+supabase
+python-dotenv
