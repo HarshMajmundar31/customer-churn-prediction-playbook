@@ -1,5 +1,13 @@
 
+import sys
+from pathlib import Path
+
 import streamlit as st
+
+# Add the project root to the Python import path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from dashboard.dataset_workspace import render_dataset_workspace
 
 # Page configuration
 st.set_page_config(
@@ -10,12 +18,31 @@ st.set_page_config(
 )
 
 # Sidebar
+# Sidebar
 with st.sidebar:
+
     st.title("📊 ChurnIQ")
     st.caption("Customer Intelligence Platform")
+
     st.divider()
-    st.info("Public Preview")
+
+    selected_page = st.radio(
+        "Navigation",
+        ["Home", "Dataset Workspace"]
+    )
+
+    st.divider()
+
+    st.info("Development Preview")
     st.caption("Authentication coming soon.")
+
+
+# Page navigation
+if selected_page == "Dataset Workspace":
+
+    render_dataset_workspace()
+
+    st.stop()
 
 # Hero section
 st.title("ChurnIQ")

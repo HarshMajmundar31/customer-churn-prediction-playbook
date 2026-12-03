@@ -8,3 +8,4 @@ streamlit
 plotly
 supabase
 python-dotenv
+openpyxl
