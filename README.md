@@ -2,7 +2,46 @@
 
 An end-to-end Data Science project that predicts customer churn and automates business retention strategies.
 
-## Project Architecture
+## ChurnIQ web preview
+
+Use Python 3.13. From the repository root in PowerShell, create the environment,
+install the pinned dependencies, and launch the public preview.
+
+```powershell
+py -3.13 -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+.\venv\Scripts\python.exe -m streamlit run dashboard/app.py
+```
+
+Open **Dataset Workspace** to explore the built-in fictional customers. Select
+**Yes** as the churned value to view historical analytics and try model training.
+Choose **No churn labels** to view descriptive analytics.
+
+For local upload testing, stop the server and enable uploads on a loopback
+address. Use synthetic or public files. Leave the flag unset for any shared
+preview, and do not proxy the upload-enabled server to a public address.
+
+```powershell
+$env:CHURNIQ_LOCAL_UPLOADS = "1"
+.\venv\Scripts\python.exe -m streamlit run dashboard/app.py --server.address 127.0.0.1
+# After stopping the server
+Remove-Item Env:CHURNIQ_LOCAL_UPLOADS
+```
+
+The workspace accepts comma-delimited CSV and tabular XLSX and reads the first
+worksheet. Use unique, non-empty headers, up to 20 MB per file, 20,000 data rows,
+100 columns, and 500,000 data cells. XLSX archives are limited to 40 MiB of
+expanded content and 128 ZIP entries. Workbooks containing embedded binary
+content such as images are unsupported. The app keeps the current dataset and
+its results in the active Streamlit session.
+
+Run the regression suite from the repository root with:
+
+```powershell
+.\venv\Scripts\python.exe -B -m unittest discover -s tests -v
+```
+
+## Original project architecture
 1. **Data Generation (`data.py`):** Generates synthetic customer data.
 2. **Data Extraction & SQL Analysis (`phase_1_sql_analysis.py`):** Extracted behavioral profiles and built cohort analysis.
 3. **Predictive Modeling (`phase_2_ml_prediction.py`):** Trained an XGBoost Classifier to predict high-risk churners and evaluated performance.

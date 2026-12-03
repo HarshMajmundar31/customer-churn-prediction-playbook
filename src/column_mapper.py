@@ -66,7 +66,7 @@ def suggest_columns(df):
     return suggestions
 
 
-def suggest_features(df, customer_id, churn_target):
+def suggest_features(df, customer_id, churn_target, *, unique_counts=None):
 
     excluded_columns = {
         customer_id,
@@ -105,7 +105,8 @@ def suggest_features(df, customer_id, churn_target):
         ):
             continue
 
-        if df[column].nunique() <= 1:
+        unique_count = df[column].nunique() if unique_counts is None else unique_counts[column]
+        if unique_count <= 1:
             continue
 
         features.append(column)

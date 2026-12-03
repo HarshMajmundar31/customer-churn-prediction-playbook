@@ -7,7 +7,7 @@ import streamlit as st
 # Add the project root to the Python import path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dashboard.dataset_workspace import render_dataset_workspace
+from dashboard.dataset_workspace import clear_dataset_state, render_dataset_workspace
 
 # Page configuration
 st.set_page_config(
@@ -17,7 +17,6 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Sidebar
 # Sidebar
 with st.sidebar:
 
@@ -43,6 +42,8 @@ if selected_page == "Dataset Workspace":
     render_dataset_workspace()
 
     st.stop()
+
+clear_dataset_state()
 
 # Hero section
 st.title("ChurnIQ")
@@ -100,12 +101,12 @@ st.write(
 col1, col2 = st.columns(2)
 
 with col1:
-    st.button("Login", disabled=True, use_container_width=True)
+    st.button("Login", disabled=True, width="stretch")
 
 with col2:
-    st.button("Create Account", disabled=True, use_container_width=True)
+    st.button("Create Account", disabled=True, width="stretch")
 
-st.caption("Account registration and login are coming soon.")
+st.caption("Open Dataset Workspace to try the synthetic demo. Account access is coming soon.")
 
 st.divider()
 

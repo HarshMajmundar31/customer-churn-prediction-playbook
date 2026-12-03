@@ -17,11 +17,29 @@ venv.bak/
 .env.*
 !.env.example
 .streamlit/secrets.toml
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Project specific artifacts
-customer_churn_dataset.csv
-churn_action_plan.csv
+*.csv
+*.xlsx
+*.xls
+*.xlsm
+*.parquet
+*.feather
+*.sqlite*
+*.db
+*.joblib
+*.pkl
+*.pickle
 *.png
+.coverage
+.pytest_cache/
+/local-data/
+/artifacts/
+
 
 # IDEs
 .idea/

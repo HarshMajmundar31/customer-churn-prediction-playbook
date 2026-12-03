@@ -1,70 +1,132 @@
-from dashboard.analytics_dashboard import render_analytics
-from dashboard.preprocessing import render_preprocessing
 import hashlib
+import os
+from pathlib import Path
 
-from dashboard.column_mapping import render_column_mapping
 import streamlit as st
 
-from src.data_loader import load_dataset
+from dashboard.analytics_dashboard import render_analytics
+from dashboard.column_mapping import render_column_mapping
+from dashboard.model_dashboard import render_model_dashboard
+from dashboard.preprocessing import render_preprocessing
+from src.analytics import prepare_analytics_data
+from src.data_loader import DatasetError, MAX_FILE_BYTES, MAX_FILE_SIZE_MB, load_dataset
+from src.data_preprocessor import (
+    DatasetPreparationError, build_preprocessor, prepare_training_data,
+)
 from src.data_validator import validate_dataset
+from src.demo_data import make_demo_dataset
+
+
+DATASET_STATE = "workspace_dataset"
+
+
+def _clear_model_state():
+    st.session_state.pop("model_results", None)
+    st.session_state.pop("model_signature", None)
+
+
+def clear_dataset_state():
+    dataset = st.session_state.pop(DATASET_STATE, None)
+    if dataset is not None:
+        prefix = dataset["key"] + "_"
+        for key in list(st.session_state):
+            if key.startswith(prefix):
+                del st.session_state[key]
+    _clear_model_state()
+
+
+def local_uploads_enabled():
+    return (
+        os.getenv("CHURNIQ_LOCAL_UPLOADS") == "1"
+        and st.get_option("server.address") in {"127.0.0.1", "::1", "localhost"}
+    )
+
+
+def _get_dataset(upload, *, demo=False):
+    if not demo and upload is None:
+        clear_dataset_state()
+        return None
+
+    if demo:
+        key = "synthetic_demo"
+    elif upload.size > MAX_FILE_BYTES:
+        clear_dataset_state()
+        st.error(f"Use a file up to {MAX_FILE_SIZE_MB} MB.")
+        return None
+    else:
+        extension = Path(upload.name).suffix.lower()
+        key = f"upload_{extension}_{hashlib.sha256(upload.getbuffer()).hexdigest()}"
+
+    dataset = st.session_state.get(DATASET_STATE)
+    if dataset is None or dataset["key"] != key:
+        clear_dataset_state()
+        dataset = {"key": key}
+        with st.spinner("Processing dataset?"):
+            try:
+                df = make_demo_dataset() if demo else load_dataset(upload)
+                report = validate_dataset(df)
+                unique_counts = report["column_report"].set_index("Column")["Unique Values"].to_dict()
+                dataset.update(df=df, report=report, unique_counts=unique_counts)
+            except DatasetError as error:
+                dataset["error"] = str(error)
+            except Exception:
+                dataset["error"] = "The dataset could not be processed."
+        st.session_state[DATASET_STATE] = dataset
+
+    if "error" in dataset:
+        st.error(dataset["error"])
+        return None
+    return dataset
+
+
+def _get_analysis(dataset, mapping):
+    signature = (
+        mapping["customer_id"], mapping["churn_target"],
+        mapping["positive_label"], tuple(mapping["features"]),
+    )
+    if dataset.get("analysis_signature") != signature:
+        _clear_model_state()
+        dataset.pop("analysis", None)
+        df = dataset["df"]
+        analytics = prepare_analytics_data(df, mapping)
+        prepared = None
+        error = None
+        if mapping["mode"] == "predictive":
+            try:
+                prepared = prepare_training_data(df, mapping)
+                prepared["preprocessor"] = build_preprocessor(prepared["X_train"])
+            except DatasetPreparationError as exc:
+                error = str(exc)
+                prepared = None
+        dataset["analysis_signature"] = signature
+        dataset["analysis"] = (analytics, prepared, error)
+    return dataset["analysis"]
 
 
 def render_dataset_workspace():
+    st.title("Dataset Workspace")
 
-    st.title("📂 Dataset Workspace")
-
-    st.write(
-        "Upload your customer dataset to begin "
-        "your churn intelligence analysis."
-    )
-
-    st.warning(
-        "Development preview: upload only synthetic "
-        "or non-confidential customer data."
-    )
-
-    st.divider()
-
-    # Dataset upload
-    uploaded_file = st.file_uploader(
-        "Upload Customer Dataset",
-        type=["csv", "xlsx"],
-        help="Supported formats: CSV and XLSX. Maximum 20 MB."
-    )
-
-    if uploaded_file is None:
-
-        st.info("Upload a dataset to get started.")
-
-        return
-
-    try:
-
-        with st.spinner("Processing your dataset..."):
-
-            df = load_dataset(uploaded_file)
-
-            report = validate_dataset(df)
-
-    except ValueError as error:
-
-        st.error(str(error))
-
-        return
-
-    except Exception:
-
-        st.error(
-            "Unable to read this dataset. "
-            "Please check the file format and contents."
+    if local_uploads_enabled():
+        st.warning("Local development mode. Use synthetic or public datasets.")
+        upload = st.file_uploader(
+            "Upload Customer Dataset",
+            type=["csv", "xlsx"],
+            help="Supported formats: CSV and XLSX. Maximum 20 MB.",
+            key="workspace_upload",
+            on_change=clear_dataset_state,
+            max_upload_size=MAX_FILE_SIZE_MB,
         )
+        if upload is None:
+            st.info("Upload a dataset to get started.")
+        dataset = _get_dataset(upload)
+    else:
+        st.caption("Explore ChurnIQ with a built-in synthetic customer dataset.")
+        dataset = _get_dataset(None, demo=True)
 
+    if dataset is None:
         return
 
-    st.success("Dataset uploaded successfully!")
-
-    st.caption(f"File name: {uploaded_file.name}")
-
+    df, report, dataset_key = dataset["df"], dataset["report"], dataset["key"]
     st.divider()
 
     # Dataset overview
@@ -99,8 +161,8 @@ def render_dataset_workspace():
 
     st.dataframe(
         df.head(50),
-        use_container_width=True,
-        hide_index=True
+        hide_index=True,
+        alt="Preview of up to 50 dataset records"
     )
 
     st.caption("Displaying up to the first 50 records.")
@@ -112,8 +174,8 @@ def render_dataset_workspace():
 
     st.dataframe(
         report["column_report"],
-        use_container_width=True,
-        hide_index=True
+        hide_index=True,
+        alt="Data type, missing values, and unique values for each column"
     )
 
     if report["missing_values"] > 0:
@@ -161,34 +223,21 @@ def render_dataset_workspace():
 
     st.divider()
 
-        # Identify the uploaded dataset
-    dataset_key = hashlib.sha256(
-        uploaded_file.getvalue()
-    ).hexdigest()
+    mapping = render_column_mapping(df, dataset_key, dataset["unique_counts"])
+    if mapping is None:
+        dataset.pop("analysis", None)
+        dataset.pop("analysis_signature", None)
+        _clear_model_state()
+        return
 
-    # Render column mapping
-    mapping = render_column_mapping(
-        df,
-        dataset_key
-    )
-    if mapping is not None:
+    try:
+        analytics, prepared, error = _get_analysis(dataset, mapping)
+    except Exception:
+        st.error("The selected data could not be analyzed. Review the column mapping.")
+        return
 
-        prepared = render_preprocessing(
-            df,
-            mapping
-        )
+    render_preprocessing(mapping, prepared, error)
+    render_analytics(analytics, dataset_key)
 
-        # Display analytics in both operating modes
-        render_analytics(
-            df,
-            mapping,
-            dataset_key
-        )
-
-        if prepared is not None:
-
-            st.info(
-                "Next stage: Automated Machine Learning "
-                "and Model Evaluation."
-            )
-    
+    if prepared is not None:
+        render_model_dashboard(prepared, mapping, dataset_key)

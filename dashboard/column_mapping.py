@@ -7,7 +7,7 @@ from src.column_mapper import (
 )
 
 
-def render_column_mapping(df, dataset_key):
+def render_column_mapping(df, dataset_key, unique_counts):
 
     st.header("Column Mapping")
 
@@ -107,7 +107,8 @@ def render_column_mapping(df, dataset_key):
             .value_counts(dropna=False)
             .rename_axis("Target Value")
             .reset_index(name="Records"),
-            hide_index=True
+            hide_index=True,
+            alt="Record counts by selected churn label"
         )
 
     else:
@@ -128,7 +129,8 @@ def render_column_mapping(df, dataset_key):
     default_features = suggest_features(
         df,
         customer_id,
-        churn_target
+        churn_target,
+        unique_counts=unique_counts,
     )
 
     selected_features = st.multiselect(

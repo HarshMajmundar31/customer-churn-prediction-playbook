@@ -6,7 +6,6 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 from src.analytics import (
-    prepare_analytics_data,
     calculate_overview,
     calculate_numerical_segments,
     calculate_categorical_segments,
@@ -14,7 +13,7 @@ from src.analytics import (
 )
 
 
-def render_analytics(df, mapping, dataset_key):
+def render_analytics(analytics, dataset_key):
 
     st.divider()
 
@@ -23,11 +22,6 @@ def render_analytics(df, mapping, dataset_key):
     st.write(
         "Explore customer behaviour, historical churn "
         "and business patterns in your uploaded dataset."
-    )
-
-    analytics = prepare_analytics_data(
-        df,
-        mapping
     )
 
     data = analytics["data"]
@@ -101,8 +95,8 @@ def render_analytics(df, mapping, dataset_key):
 
         st.plotly_chart(
             fig,
-            use_container_width=True,
-            key=f"{dataset_key}_churn_distribution"
+            key=f"{dataset_key}_churn_distribution",
+            alt="Share of labeled customers who churned or stayed"
         )
 
     else:
@@ -174,8 +168,8 @@ def render_analytics(df, mapping, dataset_key):
 
         st.plotly_chart(
             fig,
-            use_container_width=True,
-            key=f"{dataset_key}_numeric_distribution"
+            key=f"{dataset_key}_numeric_distribution",
+            alt="How values are distributed for the selected numerical feature"
         )
 
         if labels is not None:
@@ -231,8 +225,8 @@ def render_analytics(df, mapping, dataset_key):
 
         st.plotly_chart(
             fig,
-            use_container_width=True,
-            key=f"{dataset_key}_category_distribution"
+            key=f"{dataset_key}_category_distribution",
+            alt="Record counts for the most common categories"
         )
 
         if labels is not None:
@@ -288,8 +282,8 @@ def render_analytics(df, mapping, dataset_key):
 
         st.plotly_chart(
             fig,
-            use_container_width=True,
-            key=f"{dataset_key}_correlation"
+            key=f"{dataset_key}_correlation",
+            alt="Pairwise correlations between numerical features"
         )
 
         st.caption(
@@ -338,14 +332,14 @@ def render_segment_chart(summary, feature, chart_key):
 
     st.plotly_chart(
         fig,
-        use_container_width=True,
-        key=chart_key
+        key=chart_key,
+        alt="Observed historical churn rates by segment"
     )
 
     st.dataframe(
         summary,
         hide_index=True,
-        use_container_width=True
+        alt="Labeled and churned record counts for each displayed segment"
     )
 
     highest = summary.loc[
