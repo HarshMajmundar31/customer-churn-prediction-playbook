@@ -1,4 +1,6 @@
+import hashlib
 
+from dashboard.column_mapping import render_column_mapping
 import streamlit as st
 
 from src.data_loader import load_dataset
@@ -157,7 +159,20 @@ def render_dataset_workspace():
 
     st.divider()
 
-    st.info(
-        "Next stage: Column Mapping, Data Cleaning "
-        "and Customer Churn Analysis."
+        # Identify the uploaded dataset
+    dataset_key = hashlib.sha256(
+        uploaded_file.getvalue()
+    ).hexdigest()
+
+    # Render column mapping
+    mapping = render_column_mapping(
+        df,
+        dataset_key
     )
+
+    if mapping is not None:
+
+        st.caption(
+            "Next stage: Data preprocessing "
+            "and customer analytics."
+        )
