@@ -1,3 +1,5 @@
+from dashboard.analytics_dashboard import render_analytics
+from dashboard.preprocessing import render_preprocessing
 import hashlib
 
 from dashboard.column_mapping import render_column_mapping
@@ -169,10 +171,24 @@ def render_dataset_workspace():
         df,
         dataset_key
     )
-
     if mapping is not None:
 
-        st.caption(
-            "Next stage: Data preprocessing "
-            "and customer analytics."
+        prepared = render_preprocessing(
+            df,
+            mapping
         )
+
+        # Display analytics in both operating modes
+        render_analytics(
+            df,
+            mapping,
+            dataset_key
+        )
+
+        if prepared is not None:
+
+            st.info(
+                "Next stage: Automated Machine Learning "
+                "and Model Evaluation."
+            )
+    
