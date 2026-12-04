@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import unittest
@@ -12,7 +13,8 @@ from src.analytics import calculate_overview, prepare_analytics_data
 from src.column_mapper import suggest_columns, suggest_features
 from src.data_preprocessor import DatasetPreparationError, build_preprocessor, prepare_training_data
 from src.data_validator import validate_dataset
-from src.demo_data import make_demo_dataset
+from src.demo_data import DEMO_CUTOFF_COLUMN, DEMO_HORIZON_DAYS, DEMO_LABELS_THROUGH, make_demo_dataset
+from src.training_contract import TrainingContract
 
 
 APP = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
@@ -44,6 +46,18 @@ class AnalyticsTests(unittest.TestCase):
         self.assertIn("subscription_plan", features)
         self.assertTrue({"customer_id", "churned", "email"}.isdisjoint(features))
 
+    def test_feature_defaults_omit_recognized_outcomes_without_a_selected_target(self):
+        data = pd.DataFrame({
+            "usage": [1, 2],
+            "churned": [False, True],
+            "Churn Status": ["Active", "Churned"],
+            "Attrition-Flag": [0, 1],
+            "IS_CANCELLED": [False, True],
+            "cancellation_requests": [0, 2],
+        })
+        features = suggest_features(data, None, None, unique_counts=data.nunique().to_dict())
+        self.assertEqual(features, ["usage", "cancellation_requests"])
+
     def test_analytics_distinguishes_unlabeled_and_historical_data(self):
         data = make_demo_dataset()
         mapping = predictive_mapping()
@@ -57,14 +71,20 @@ class AnalyticsTests(unittest.TestCase):
         train, test = prepared["X_train"], prepared["X_test"]
         self.assertEqual((len(train), len(test)), (192, 48))
         self.assertTrue(train.index.intersection(test.index).empty)
-        transformed = build_preprocessor(train).fit(train).transform(test)
+        transformed = build_preprocessor().fit(train, prepared["y_train"]).transform(test)
         self.assertEqual(transformed.shape[0], len(test))
 
-    def test_preprocessing_rejects_repeated_customer_ids(self):
+    def test_preprocessing_rejects_repeated_customer_cutoffs(self):
         data = make_demo_dataset()
         data.loc[1, "customer_id"] = data.loc[0, "customer_id"]
-        with self.assertRaisesRegex(DatasetPreparationError, "Repeated customer IDs"):
-            prepare_training_data(data, predictive_mapping())
+        mapping = predictive_mapping()
+        mapping["training_contract"] = TrainingContract(
+            observation_column=DEMO_CUTOFF_COLUMN, horizon_days=DEMO_HORIZON_DAYS,
+            labels_through=DEMO_LABELS_THROUGH, confirmed=True,
+            verified_label_horizon_days=DEMO_HORIZON_DAYS,
+        )
+        with self.assertRaisesRegex(DatasetPreparationError, "one labeled record per customer"):
+            prepare_training_data(data, mapping)
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -97,7 +117,59 @@ class WorkspaceTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
             self.assertIn("model_results", app.session_state)
-            self.assertEqual(len(app.session_state["model_results"]["comparison"]), 3)
+            results = app.session_state["model_results"]
+            self.assertEqual(len(results["comparison"]), 3)
+            self.assertEqual(results["metadata"]["validation"]["strategy"], "chronological")
+            self.assertFalse(results["metadata"]["scoring_eligibility"]["eligible"])
+            self.assertTrue(any("Probability reliability" == title.value for title in app.subheader))
+            self.assertFalse(any(w.label == "Prediction horizon in days" for w in app.number_input))
+            self.assertTrue(any("Model scores are uncalibrated" in alert.value for alert in app.warning))
+            reliability = next(
+                chart for chart in app.get("plotly_chart") if chart.proto.id.endswith("-synthetic_demo_reliability")
+            )
+            line = json.loads(reliability.proto.spec)["layout"]["shapes"][0]["line"]
+            self.assertEqual(line, {"color": "#A5B4FC", "dash": "dash", "width": 2})
+
+            target = next(w for w in app.selectbox if w.label == "Churn Target Column")
+            target.select_index(0).run()
+            self.assertFalse(app.exception)
+            self.assertNotIn("model_results", app.session_state)
+            self.assertNotIn("model_signature", app.session_state)
+            analytics, prepared, _ = app.session_state[workspace.DATASET_STATE]["analysis"]
+            self.assertIsNone(prepared)
+            self.assertIsNone(analytics["churn_labels"])
+            features = next(w for w in app.multiselect if w.label == "Select Relevant Features")
+            self.assertNotIn("churned", features.value)
+            self.assertTrue(app.get("plotly_chart"))
+            self.assertFalse(any(w.label.startswith("Train and") for w in app.button))
+            self.assertNotIn("Held-out results", [heading.value for heading in app.subheader])
+
+    def test_local_horizon_change_clears_results_and_requires_matching_labels(self):
+        with patch.dict(os.environ, {"CHURNIQ_LOCAL_UPLOADS": "1"}):
+            app = self.open_workspace(address="127.0.0.1", flag="1")
+            upload = make_demo_dataset().to_csv(index=False).encode()
+            app.file_uploader[0].upload("synthetic.csv", upload).run()
+            self.select_label(app)
+            next(w for w in app.selectbox if w.label == "Observation cutoff column").set_value(DEMO_CUTOFF_COLUMN).run()
+            next(w for w in app.date_input if w.label == "Labels complete through").set_value(DEMO_LABELS_THROUGH).run()
+            next(w for w in app.number_input if w.label == "Prediction horizon in days").set_value(30).run()
+            next(w for w in app.number_input if w.label.startswith("Horizon used to generate")).set_value(30).run()
+            self.assertFalse(any(w.label.startswith("Train and") for w in app.button))
+            app.checkbox[0].check().run()
+            next(w for w in app.button if w.label.startswith("Train and")).click().run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertIn("model_results", app.session_state)
+
+            next(w for w in app.number_input if w.label == "Prediction horizon in days").set_value(15).run()
+            self.assertNotIn("model_results", app.session_state)
+            self.assertFalse(any(w.label.startswith("Train and") for w in app.button))
+            self.assertTrue(any("source label horizon must match" in e.value for e in app.error))
+
+            next(w for w in app.number_input if w.label.startswith("Horizon used to generate")).set_value(15).run()
+            self.assertFalse(app.checkbox[0].value)
+            self.assertTrue(any("Verify the selected label" in e.value for e in app.error))
+            self.assertFalse(any(w.label.startswith("Train and") for w in app.button))
 
     def test_flag_does_not_enable_uploads_on_public_address(self):
         app = self.open_workspace(flag="1")

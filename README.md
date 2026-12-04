@@ -15,7 +15,47 @@ py -3.13 -m venv venv
 
 Open **Dataset Workspace** to explore the built-in fictional customers. Select
 **Yes** as the churned value to view historical analytics and try model training.
-Choose **No churn labels** to view descriptive analytics.
+Choose **Train and Compare Models** to see the development ranking, held-out
+results, probability reliability and scoring eligibility. The demo uses
+its fixed fictional observation dates and 30-day labels. Choose **No churn
+labels** to view descriptive analytics.
+
+### Training data and evaluation
+
+For dated uploads, map a stable customer ID, a binary churn label and an
+observation cutoff column. Use ISO dates such as "2024-01-31" or Excel dates.
+A row contains features available by the cutoff. Churn means an event after that
+date and through the last day of the chosen horizon. A non-churn label requires
+known follow-up for the entire window. Set **Labels complete through** to the
+last date through which outcomes are known. ChurnIQ excludes immature rows,
+including rows already labeled positive, and accepts at most one labeled record
+per customer and cutoff. Feature and label provenance must be verified at the
+source before confirming the contract. Enter the horizon already used to
+generate the selected label and verify that it matches the requested horizon.
+To use a different horizon, select or upload labels generated for that window
+and confirm their definition again. Changing the horizon does not relabel old rows.
+
+- **Dated cohorts:** the latest cutoff dates form the holdout. Development
+  folds move forward in time, and earlier rows whose label windows reach the
+  next evaluation window are purged. With a mapped ID, customer overlap across
+  each split is also purged. The holdout targets the latest 20% of distinct
+  cutoff dates.
+- **Undated data:** repeated customers use stratified group splitting. A
+  snapshot with unique customer IDs, or data without mapped IDs, uses
+  stratified row splitting. These paths support exploratory evaluation.
+- **Development and holdout:** feature selection and preprocessing are fitted
+  inside each training fold. Development average precision selects the model,
+  and out-of-fold F1 selects its operating threshold. The held-out set evaluates
+  the frozen pipeline and cutoff against a constant development-prevalence
+  baseline. It also shows Brier and log loss and a reliability chart for the raw
+  uncalibrated model scores. The reliability assessment leaves those scores unchanged.
+- **Scoring eligibility:** an eligible run requires a confirmed contract,
+  chronological validation with customer IDs, at least 20 distinct customers
+  per class in both pooled validation and holdout, average precision at least
+  0.05 above baseline in both, lower held-out Brier loss, and a threshold that
+  detects churners with above-baseline precision. The built-in demo is always
+  exploratory. These are initial product checks. Confirm performance on a
+  fresh real-world cohort before using the model for business decisions.
 
 For local upload testing, stop the server and enable uploads on a loopback
 address. Use synthetic or public files. Leave the flag unset for any shared

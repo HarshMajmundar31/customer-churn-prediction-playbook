@@ -1,314 +1,174 @@
-
-import hashlib
-
 import pandas as pd
-import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
-
-from sklearn.metrics import (
-    roc_curve,
-    precision_recall_curve
-)
+import streamlit as st
+from sklearn.metrics import precision_recall_curve, roc_curve
 
 from src.model_training import train_models
+from src.training_contract import DatasetPreparationError
 
 
-def render_model_dashboard(prepared, mapping, dataset_key):
-
+def render_model_dashboard(prepared, dataset_key):
     st.divider()
-
-    st.header("🤖 Automated Machine Learning")
-
+    st.header("Train and evaluate churn models")
     st.write(
-        "Train and compare machine learning models "
-        "using your organization's customer dataset."
+        "Compare Logistic Regression, Random Forest and XGBoost on development folds. "
+        "The final evaluation uses a separate set of records."
     )
-
-    st.caption(
-        "Models are selected using training-data "
-        "cross-validation and evaluated on held-out records."
-    )
-
-    # Identify the dataset and selected configuration
-    configuration = repr((
-        dataset_key,
-        mapping["customer_id"],
-        mapping["churn_target"],
-        mapping["positive_label"],
-        tuple(mapping["features"])
-    ))
-
-    signature = hashlib.sha256(
-        configuration.encode("utf-8")
-    ).hexdigest()
-
-    # Clear outdated training results
-    if st.session_state.get("model_signature") != signature:
-
+    if st.button("Train and Compare Models", type="primary", key=f"{dataset_key}_train"):
         st.session_state.pop("model_results", None)
-
-        st.session_state["model_signature"] = signature
-
-    # Train only when explicitly requested
-    if st.button(
-        "Train and Compare Models",
-        type="primary",
-        key=f"{signature}_train"
-    ):
-
-        st.session_state.pop("model_results", None)
-
         try:
-
-            with st.spinner(
-                "Training Logistic Regression, "
-                "Random Forest and XGBoost..."
-            ):
-
-                st.session_state["model_results"] = (
-                    train_models(prepared)
-                )
-
+            with st.spinner("Comparing models and evaluating the selected model..."):
+                st.session_state["model_results"] = train_models(prepared)
+        except DatasetPreparationError as error:
+            st.error(str(error))
         except Exception:
-
-            st.error(
-                "Model training failed. Check your "
-                "dataset, selected features and "
-                "available system resources."
-            )
-
-            return None
+            st.error("Training could not complete. Review the dataset and selected features.")
 
     results = st.session_state.get("model_results")
-
     if results is None:
+        return
 
-        st.info(
-            "Click Train and Compare Models to begin."
-        )
+    metadata = results["metadata"]
+    evaluation = metadata["validation"]
+    st.success(f"Selected model: {results['best_model_name']}")
+    if metadata["synthetic"]:
+        st.caption("This evaluation uses fictional customers and demonstrates how the workflow behaves.")
 
-        return None
+    eligibility = metadata["scoring_eligibility"]
+    if eligibility["eligible"]:
+        st.info("Passes this workspace's scoring checks. Validate on fresh customer cohorts before business use.")
+    else:
+        st.warning("Exploratory only. This model does not qualify for scoring.")
+        for reason in eligibility["reasons"]:
+            st.write(f"? {reason}")
 
-    st.success("Model training completed successfully!")
-
-    # Model comparison
-    st.subheader("Model Comparison")
-
-    comparison = results["comparison"]
-
+    st.subheader("Development results")
+    st.caption(
+        "Average precision measures how well the model ranks customers who churned. "
+        "The baseline gives every record the same score. Higher average precision is better."
+    )
+    comparison = results["comparison"].rename(columns={
+        "CV Average Precision": "Average precision",
+        "CV Standard Deviation": "Fold standard deviation",
+        "CV Baseline AP": "Baseline average precision",
+        "CV AP gain": "Gain over baseline",
+    })
     st.dataframe(
-        comparison.round(4),
-        hide_index=True,
-        alt="Cross-validation average precision and variability by model"
+        comparison.round(3), hide_index=True,
+        alt="Average precision for each candidate and the constant-score baseline",
     )
 
-    fig = px.bar(
-        comparison,
-        x="Model",
-        y="CV Average Precision",
-        color="Model",
-        title="Cross-Validation Model Performance"
-    )
-
+    fig = px.bar(comparison, x="Model", y="Average precision", error_y="Fold standard deviation")
+    fig.add_hline(y=comparison["Baseline average precision"].iloc[0], line_dash="dash", annotation_text="Baseline")
     fig.update_yaxes(range=[0, 1])
+    st.plotly_chart(fig, key=f"{dataset_key}_comparison", alt="Development ranking by average precision and fold variability")
 
-    fig.update_layout(showlegend=False)
-
-    st.plotly_chart(
-        fig,
-        key=f"{signature}_comparison",
-        alt="Average precision across training folds for each candidate model"
+    threshold = results["threshold"]
+    st.caption(
+        f"Decision threshold {threshold:.3f}. It balances precision and recall by maximizing F1 "
+        f"on {results['validation_rows']:,} development records scored outside their fitting folds "
+        f"(F1 {results['validation_f1']:.3f})."
     )
 
-    # Best model
-    st.subheader("🏆 Selected Model")
+    st.subheader("Held-out results")
+    if evaluation["holdout_cutoffs"]:
+        start, end = evaluation["holdout_cutoffs"]
+        st.caption(f"{evaluation['holdout_rows']:,} records with observation cutoffs from {start} to {end}.")
+    else:
+        st.caption(f"{evaluation['holdout_rows']:,} held-out records.")
 
-    st.success(results["best_model_name"])
+    st.caption("If you change features after reviewing this holdout, confirm the result on a fresh customer cohort.")
 
     metrics = results["metrics"]
-
-    # Evaluation metrics
-    st.subheader("Held-out Test Performance")
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Accuracy",
-        f"{metrics['accuracy']:.2%}"
-    )
-
-    col2.metric(
-        "Precision",
-        f"{metrics['precision']:.2%}"
-    )
-
-    col3.metric(
-        "Recall",
-        f"{metrics['recall']:.2%}"
-    )
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "F1 Score",
-        f"{metrics['f1_score']:.3f}"
-    )
-
-    col2.metric(
-        "ROC-AUC",
-        f"{metrics['roc_auc']:.3f}"
-    )
-
-    col3.metric(
-        "Average Precision",
-        f"{metrics['average_precision']:.3f}"
-    )
-
+    baseline = results["baseline"]
+    columns = st.columns(3)
+    columns[0].metric("Precision", f"{metrics['precision']:.1%}", help="Share of flagged customers who churned.")
+    columns[1].metric("Recall", f"{metrics['recall']:.1%}", help="Share of churned customers the model flagged.")
+    columns[2].metric("Average precision", f"{metrics['average_precision']:.3f}")
     st.caption(
-        "Classification metrics use an initial "
-        "decision threshold of 0.50."
+        f"The baseline assigns every customer the development churn rate ({baseline['training_prevalence']:.1%}) "
+        "and uses the development majority class for accuracy."
     )
-
-    # Compare against a simple baseline
-    st.subheader("Baseline Comparison")
-
-    st.write(
-        f"Test-set churn prevalence: "
-        f"{results['baseline_ap']:.2%}"
+    st.dataframe(
+        pd.DataFrame({
+            "Metric": ["Average precision", "Accuracy", "Brier loss", "Log loss", "F1", "ROC AUC"],
+            "Selected model": [metrics["average_precision"], metrics["accuracy"], metrics["brier"],
+                               metrics["log_loss"], metrics["f1_score"], metrics["roc_auc"]],
+            "Baseline": [baseline["average_precision"], baseline["accuracy"], baseline["brier"],
+                         baseline["log_loss"], None, 0.5],
+        }).round(3),
+        hide_index=True,
+        alt="Selected model compared with the development prevalence and majority-class baselines",
     )
+    counts = pd.DataFrame(
+        results["confusion_matrix"],
+        index=["Stayed", "Churned"],
+        columns=["Below threshold", "Flagged"],
+    ).rename_axis("Actual outcome")
+    st.table(counts, alt="Counts of stayed and churned customers flagged or missed at the selected threshold")
 
-    st.write(
-        f"Model average precision: "
-        f"{metrics['average_precision']:.3f}"
-    )
-
-    if metrics["average_precision"] <= results["baseline_ap"]:
-
-        st.warning(
-            "The model does not outperform the "
-            "simple average-precision baseline. "
-            "Do not rely on its predictions."
-        )
-
-    else:
-
-        st.info(
-            "The model exceeds the simple baseline. "
-            "Further validation is required before "
-            "using predictions for business decisions."
-        )
-
-    # Confusion matrix
-    st.subheader("Confusion Matrix")
-
-    matrix = results["confusion_matrix"]
-
-    matrix_df = pd.DataFrame(
-        matrix,
-        index=["Actual Non-churned", "Actual Churned"],
-        columns=[
-            "Predicted Non-churned",
-            "Predicted Churned"
-        ]
-    )
-
-    fig = px.imshow(
-        matrix_df,
-        text_auto=True,
-        color_continuous_scale="Blues"
-    )
-
-    st.plotly_chart(
-        fig,
-        key=f"{signature}_matrix",
-        alt="Held-out counts by actual and predicted churn status"
-    )
-
-    # ROC curve
-    st.subheader("ROC Curve")
-
-    fpr, tpr, _ = roc_curve(
-        results["y_test"],
-        results["probabilities"]
-    )
-
-    fig = go.Figure()
-
-    fig.add_trace(
-        go.Scatter(
-            x=fpr,
-            y=tpr,
-            mode="lines",
-            name="Selected Model"
-        )
-    )
-
-    fig.add_trace(
-        go.Scatter(
-            x=[0, 1],
-            y=[0, 1],
-            mode="lines",
-            name="Random Baseline",
-            line=dict(dash="dash")
-        )
-    )
-
-    fig.update_layout(
-        xaxis_title="False Positive Rate",
-        yaxis_title="True Positive Rate",
-        height=450
-    )
-
-    st.plotly_chart(
-        fig,
-        key=f"{signature}_roc",
-        alt="Held-out true positive rate versus false positive rate"
-    )
-
-    # Precision-recall curve
-    st.subheader("Precision-Recall Curve")
-
-    precision, recall, _ = precision_recall_curve(
-        results["y_test"],
-        results["probabilities"]
-    )
-
-    fig = go.Figure()
-
-    fig.add_trace(
-        go.Scatter(
-            x=recall,
-            y=precision,
-            mode="lines",
-            name="Selected Model"
-        )
-    )
-
-    fig.add_hline(
-        y=results["baseline_ap"],
-        line_dash="dash",
-        annotation_text="Baseline"
-    )
-
-    fig.update_layout(
-        xaxis_title="Recall",
-        yaxis_title="Precision",
-        height=450
-    )
-
-    st.plotly_chart(
-        fig,
-        key=f"{signature}_pr",
-        alt="Held-out precision versus recall"
-    )
-
+    st.subheader("Probability reliability")
     st.warning(
-        "Model performance depends on data quality, "
-        "historical labels and feature availability. "
-        "Model probabilities are not necessarily "
-        "calibrated real-world churn probabilities."
+        "Model scores are uncalibrated. Treat 0.70 as a model score. "
+        "Estimating a 70% chance of churn requires separate calibration and validation. "
+        "This chart assesses the raw scores on the holdout."
+    )
+    st.caption(
+        "Compare the average score with the observed churn rate in each score band. "
+        "The diagonal represents agreement. Small groups give noisy estimates. "
+        "Lower Brier loss and log loss indicate better probability scoring on this holdout."
+    )
+    fig = px.scatter(
+        results["calibration"], x="Average score", y="Observed churn rate", size="Records",
+        hover_data=["Records"], range_x=[0, 1], range_y=[0, 1],
+    )
+    fig.add_shape(
+        type="line", x0=0, x1=1, y0=0, y1=1,
+        line={"color": "#A5B4FC", "width": 2, "dash": "dash"},
+    )
+    fig.update_yaxes(tickformat=".0%")
+    fig.update_xaxes(tickformat=".0%")
+    st.plotly_chart(
+        fig, key=f"{dataset_key}_reliability",
+        alt="Observed churn rate versus average model score, with marker size showing the number of records",
+    )
+    st.dataframe(
+        results["calibration"].drop(columns="Bin").round(3), hide_index=True,
+        alt="Mean model score, observed churn rate and record count per probability band",
     )
 
-    return results
+    with st.expander("Ranking curves"):
+        _render_ranking_curves(results, dataset_key)
+    with st.expander("Training details"):
+        st.write(
+            f"Validation folds: {evaluation['folds']}. "
+            f"Held-out customers by outcome: {evaluation['holdout_customers_by_class']['1']} churned, "
+            f"{evaluation['holdout_customers_by_class']['0']} stayed."
+            if metadata["customer_id_column"] is not None
+            else f"Validation folds: {evaluation['folds']}. Customer-level counts require a mapped ID."
+        )
+        st.dataframe(
+            pd.DataFrame(metadata["features"]).rename(columns={"name": "Feature", "kind": "Type"}),
+            hide_index=True, alt="Required features and their fitted types",
+        )
+        if metadata["excluded_features"]:
+            st.dataframe(
+                pd.DataFrame(metadata["excluded_features"].items(), columns=["Excluded feature", "Reason"]),
+                hide_index=True, alt="Features excluded when fitting the final pipeline",
+            )
 
+
+def _render_ranking_curves(results, dataset_key):
+    labels, scores = results["y_test"], results["probabilities"]
+    fpr, tpr, _ = roc_curve(labels, scores)
+    roc = go.Figure(go.Scatter(x=fpr, y=tpr, mode="lines", name="Selected model"))
+    roc.add_trace(go.Scatter(x=[0, 1], y=[0, 1], mode="lines", name="Random ranking", line_dash="dash"))
+    roc.update_layout(title="ROC curve", xaxis_title="False positive rate", yaxis_title="True positive rate")
+    st.plotly_chart(roc, key=f"{dataset_key}_roc", alt="Held-out true positive rate versus false positive rate")
+
+    precision, recall, _ = precision_recall_curve(labels, scores)
+    pr = go.Figure(go.Scatter(x=recall, y=precision, mode="lines", name="Selected model"))
+    pr.add_hline(y=results["baseline"]["average_precision"], line_dash="dash", annotation_text="Constant score")
+    pr.update_layout(title="Precision-recall curve", xaxis_title="Recall", yaxis_title="Precision")
+    st.plotly_chart(pr, key=f"{dataset_key}_pr", alt="Held-out precision versus recall at different score cutoffs")

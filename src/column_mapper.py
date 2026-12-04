@@ -90,13 +90,14 @@ def suggest_features(df, customer_id, churn_target, *, unique_counts=None):
         "accountid"
     ]
 
+    outcome_aliases = {normalize_column(alias) for alias in COLUMN_ALIASES["churn_target"]}
     features = []
 
     for column in df.columns:
 
         normalized = normalize_column(column)
 
-        if column in excluded_columns:
+        if column in excluded_columns or normalized in outcome_aliases:
             continue
 
         if any(

@@ -1,13 +1,18 @@
 
 import streamlit as st
 
+from dashboard.preprocessing import render_training_contract
+
 from src.column_mapper import (
     suggest_columns,
     suggest_features
 )
+from src.data_preprocessor import blocked_feature
+from src.demo_data import DEMO_POSITIVE_LABEL, DEMO_TARGET_COLUMN
+from src.training_contract import TrainingContract
 
 
-def render_column_mapping(df, dataset_key, unique_counts):
+def render_column_mapping(df, dataset_key, unique_counts, *, synthetic=False):
 
     st.header("Column Mapping")
 
@@ -119,19 +124,24 @@ def render_column_mapping(df, dataset_key, unique_counts):
             "churn prediction is unavailable."
         )
 
-    # Predictive feature selection
+    contract = TrainingContract()
     available_features = [
-        column
-        for column in df.columns
-        if column not in [customer_id, churn_target]
+        column for column in df.columns if column not in {customer_id, churn_target}
     ]
-
-    default_features = suggest_features(
-        df,
-        customer_id,
-        churn_target,
-        unique_counts=unique_counts,
-    )
+    if churn_target is not None:
+        known_demo_labels = synthetic and churn_target == DEMO_TARGET_COLUMN and positive_label == DEMO_POSITIVE_LABEL
+        contract = render_training_contract(
+            available_features, dataset_key, churn_target, positive_label, known_demo_labels=known_demo_labels,
+        )
+        available_features = [
+            column for column in available_features
+            if column != contract.observation_column and not blocked_feature(column)
+        ]
+        default_features = available_features
+    else:
+        default_features = suggest_features(
+            df, customer_id, churn_target, unique_counts=unique_counts,
+        )
 
     selected_features = st.multiselect(
         "Select Relevant Features",
@@ -139,14 +149,14 @@ def render_column_mapping(df, dataset_key, unique_counts):
         default=default_features,
         key=(
             f"{dataset_key}_features_"
-            f"{customer_id}_{churn_target}"
+            f"{customer_id}_{churn_target}_{contract.observation_column}"
         )
     )
 
     st.warning(
         "Review the suggested features. Exclude "
         "personal information, identifiers and "
-        "information recorded after customer churn."
+        "information unavailable at the observation cutoff."
     )
 
     if not selected_features:
@@ -162,6 +172,8 @@ def render_column_mapping(df, dataset_key, unique_counts):
         "churn_target": churn_target,
         "positive_label": positive_label,
         "features": selected_features,
+        "training_contract": contract,
+        "synthetic": synthetic,
         "mode": (
             "predictive"
             if churn_target is not None

@@ -10,9 +10,8 @@ from dashboard.model_dashboard import render_model_dashboard
 from dashboard.preprocessing import render_preprocessing
 from src.analytics import prepare_analytics_data
 from src.data_loader import DatasetError, MAX_FILE_BYTES, MAX_FILE_SIZE_MB, load_dataset
-from src.data_preprocessor import (
-    DatasetPreparationError, build_preprocessor, prepare_training_data,
-)
+from src.data_preprocessor import prepare_training_data
+from src.training_contract import DatasetPreparationError
 from src.data_validator import validate_dataset
 from src.demo_data import make_demo_dataset
 
@@ -61,7 +60,7 @@ def _get_dataset(upload, *, demo=False):
     if dataset is None or dataset["key"] != key:
         clear_dataset_state()
         dataset = {"key": key}
-        with st.spinner("Processing dataset?"):
+        with st.spinner("Processing dataset..."):
             try:
                 df = make_demo_dataset() if demo else load_dataset(upload)
                 report = validate_dataset(df)
@@ -82,11 +81,12 @@ def _get_dataset(upload, *, demo=False):
 def _get_analysis(dataset, mapping):
     signature = (
         mapping["customer_id"], mapping["churn_target"],
-        mapping["positive_label"], tuple(mapping["features"]),
+        mapping["positive_label"], tuple(mapping["features"]), mapping["training_contract"],
     )
     if dataset.get("analysis_signature") != signature:
         _clear_model_state()
         dataset.pop("analysis", None)
+        dataset.pop("analysis_signature", None)
         df = dataset["df"]
         analytics = prepare_analytics_data(df, mapping)
         prepared = None
@@ -94,7 +94,6 @@ def _get_analysis(dataset, mapping):
         if mapping["mode"] == "predictive":
             try:
                 prepared = prepare_training_data(df, mapping)
-                prepared["preprocessor"] = build_preprocessor(prepared["X_train"])
             except DatasetPreparationError as exc:
                 error = str(exc)
                 prepared = None
@@ -223,7 +222,9 @@ def render_dataset_workspace():
 
     st.divider()
 
-    mapping = render_column_mapping(df, dataset_key, dataset["unique_counts"])
+    mapping = render_column_mapping(
+        df, dataset_key, dataset["unique_counts"], synthetic=dataset_key == "synthetic_demo",
+    )
     if mapping is None:
         dataset.pop("analysis", None)
         dataset.pop("analysis_signature", None)
@@ -240,4 +241,4 @@ def render_dataset_workspace():
     render_analytics(analytics, dataset_key)
 
     if prepared is not None:
-        render_model_dashboard(prepared, mapping, dataset_key)
+        render_model_dashboard(prepared, dataset_key)
